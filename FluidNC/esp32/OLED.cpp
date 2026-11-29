@@ -306,9 +306,15 @@ void OLED::show_wifi_mode() {
         return;
     }
 
-    const char* mode = nullptr;
+    const char* mode      = nullptr;
     bool        connected = false;
-    switch (WiFi.getMode()) {
+    wifi_mode_t wifiMode  = WiFi.getMode();
+    if (wifiMode == WIFI_AP_STA) {
+        // The right-bottom cell has room for one 3-letter mode plus the icon.
+        // Prefer STA when it is actually connected, otherwise show AP.
+        wifiMode = WiFi.status() == WL_CONNECTED ? WIFI_STA : WIFI_AP;
+    }
+    switch (wifiMode) {
         case WIFI_STA:
             mode      = "STA";
             connected = WiFi.status() == WL_CONNECTED;
@@ -317,17 +323,14 @@ void OLED::show_wifi_mode() {
             mode      = "AP";
             connected = WiFi.softAPgetStationNum() > 0;
             break;
-        case WIFI_AP_STA:
-            mode      = "AP+STA";
-            connected = WiFi.status() == WL_CONNECTED || WiFi.softAPgetStationNum() > 0;
-            break;
         default:
             return;
     }
 
     _oled->setFont(ArialMT_Plain_10);
-    _oled->setTextAlignment(TEXT_ALIGN_RIGHT);
-    _oled->drawString(115, 50, mode);
+    _oled->setTextAlignment(TEXT_ALIGN_LEFT);
+    _oled->drawString(64, 50, "WIFI:");
+    _oled->drawString(92, 50, mode);
     if (connected) {
         _oled->drawLine(119, 54, 121, 56);
         _oled->drawLine(121, 56, 126, 51);
