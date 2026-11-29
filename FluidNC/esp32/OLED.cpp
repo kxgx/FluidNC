@@ -184,10 +184,10 @@ void OLED::show_dro(const float* axes, bool isMpos, bool* limits) {
             const int  row  = left ? int(axis) : int(axis) - 3;
             if (row > 2) continue;
             const int16_t y    = kRowY[row];
-            const int16_t x0   = left ? 0 : 64;
+            const int16_t x0   = left ? 0 : 68;
             // Values start immediately after "X:"/"A:" instead of being
             // right-aligned, so the row has no large gap after the colon.
-            const int16_t valX = left ? 12 : 76;
+            const int16_t valX = left ? 12 : 80;
 
             std::string axisLabel(Machine::Axes::axisName(axis));
             axisLabel += ":";
