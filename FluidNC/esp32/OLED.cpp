@@ -98,6 +98,14 @@ Error OLED::pollLine(char* line) {
 }
 
 void OLED::show_state() {
+    // 128x64 with five axes needs the top line for status; Arial16 state text
+    // plus five 10px rows would not fit (A/B would fall off the screen).
+    if (_width == 128 && _height == 64 && Axes::_numberAxis > 3) {
+        _oled->setFont(ArialMT_Plain_10);
+        _oled->setTextAlignment(TEXT_ALIGN_LEFT);
+        _oled->drawString(0, 0, _state.c_str());
+        return;
+    }
     show(stateLayout, _state);
 }
 
@@ -109,6 +117,10 @@ void OLED::show_limits(bool probe, const bool* limits) {
         return;
     }
     if (_state == "Alarm") {
+        return;
+    }
+    if (_height == 64 && Axes::_numberAxis > 3) {
+        // The compact DRO loop draws all five limit boxes itself.
         return;
     }
     for (axis_t axis = X_AXIS; axis < 3; axis++) {
@@ -134,7 +146,9 @@ void OLED::show_file() {
         }
         show(tickerLayout, _ticker);
 
-        wrapped_draw_string(14, _filename, ArialMT_Plain_16);
+        // Arial16's second line reaches y~51 and collides with the y=45
+        // progress bar.  Arial10 keeps two filename lines clear of it.
+        wrapped_draw_string(14, _filename, ArialMT_Plain_10);
 
         _oled->drawProgressBar(0, 45, 120, 10, pct);
     } else {
@@ -152,14 +166,19 @@ void OLED::show_dro(const float* axes, bool isMpos, bool* limits) {
 
     auto n_axis = Axes::_numberAxis;
     char axisVal[20];
+    const bool compact = _width == 128 && _height == 64 && n_axis > 3;
 
-    show(limitLabelLayout, "L");
-    show(posLabelLayout, isMpos ? "M Pos" : "W Pos");
+    if (!compact) {
+        show(limitLabelLayout, "L");
+        show(posLabelLayout, isMpos ? "M Pos" : "W Pos");
+    }
 
     _oled->setFont(ArialMT_Plain_10);
     uint8_t oled_y_pos;
-    for (axis_t axis = X_AXIS; axis < n_axis; axis++) {
-        oled_y_pos = ((_height == 64) ? 24 : 17) + (axis * 10);
+    // The compact layout has room for five 10px rows (X/Y/Z/A/B).  Do not
+    // draw a sixth axis at y=60, which would be clipped off a 64px panel.
+    for (axis_t axis = X_AXIS; axis < n_axis && (!compact || axis < 5); axis++) {
+        oled_y_pos = compact ? 10 + (axis * 10) : ((_height == 64) ? 24 : 17) + (axis * 10);
 
         std::string axis_msg(Machine::Axes::axisName(axis));
         if (_width == 128) {
@@ -174,13 +193,21 @@ void OLED::show_dro(const float* axes, bool isMpos, bool* limits) {
 
         _oled->setTextAlignment(TEXT_ALIGN_RIGHT);
         snprintf(axisVal, 20 - 1, "%.3f", axes[axis]);
-        _oled->drawString((_width == 128) ? 60 : 63, oled_y_pos, axisVal);
+        _oled->drawString(compact ? _width - 18 : ((_width == 128) ? 60 : 63), oled_y_pos, axisVal);
+        if (compact) {
+            draw_checkbox(_width - 8, oled_y_pos + 1, 6, 6, limits[axis]);
+        }
     }
     _oled->display();
 }
 
 void OLED::show_radio_info() {
     if (_filename.length()) {
+        return;
+    }
+    if (_width == 128 && _height == 64 && Axes::_numberAxis > 3 && _state != "Alarm") {
+        // The compact top line is shared by state and CAN status; the WiFi IP
+        // would overwrite the CAN text.  Keep IP only on the Alarm page.
         return;
     }
     if (_width == 128) {
@@ -214,7 +241,13 @@ void OLED::show_can_status() {
     if (!config->_can->ready()) {
         strncat(msg, " !", sizeof(msg) - strlen(msg) - 1);
     }
-    show(canLayout, msg);
+    if (_height == 64 && Axes::_numberAxis > 3) {
+        _oled->setFont(ArialMT_Plain_10);
+        _oled->setTextAlignment(TEXT_ALIGN_RIGHT);
+        _oled->drawString(_width, 0, msg);
+    } else {
+        show(canLayout, msg);
+    }
 #endif
 }
 
@@ -259,7 +292,7 @@ void OLED::parse_status_report() {
     bool probe              = false;
     bool limits[MAX_N_AXIS] = { false };
 
-    float axes[MAX_N_AXIS];
+    float axes[MAX_N_AXIS] = {};
     bool  isMpos = false;
     _filename    = "";
     uint32_t linenum;
@@ -552,27 +585,55 @@ struct xfont_t {
 size_t OLED::char_width(char c, font_t font) {
     xfont_t* xf    = (xfont_t*)font;
     int16_t  index = c - xf->first;
-    return (index < 0) ? 0 : xf->glyphs[index].width;
+    if (index < 0 || index >= xf->nchars) return 0;
+    return xf->glyphs[index].width;
+}
+
+static std::string oled_ascii_text(const std::string& s) {
+    // The built-in fonts are ASCII.  Rendering UTF-8 bytes directly can read
+    // past the glyph table and shows garbage for SSIDs/filenames; show one
+    // '?' per non-ASCII run instead.
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x80) {
+            out += (c == '\n' || c == '\r' || c == '\t') ? ' ' : char(c);
+            ++i;
+        } else {
+            if ((c & 0xE0) == 0xC0) i += 2;
+            else if ((c & 0xF0) == 0xE0) i += 3;
+            else if ((c & 0xF8) == 0xF0) i += 4;
+            else ++i;
+            if (out.empty() || out.back() != '?') out += '?';
+        }
+    }
+    return out;
 }
 
 void OLED::wrapped_draw_string(int16_t y, const std::string& s, font_t font) {
+    if (y >= _height) return;
+    const std::string text = oled_ascii_text(s);
     _oled->setFont(font);
     _oled->setTextAlignment(TEXT_ALIGN_LEFT);
 
-    size_t slen   = s.length();
+    size_t slen   = text.length();
     size_t swidth = 0;
     size_t i;
     for (i = 0; i < slen && swidth < _width; i++) {
-        swidth += char_width(s[i], font);
+        swidth += char_width(text[i], font);
         if (swidth > _width) {
             break;
         }
     }
     if (swidth < _width) {
-        _oled->drawString(0, y, s.c_str());
+        _oled->drawString(0, y, text.c_str());
     } else {
-        _oled->drawString(0, y, s.substr(0, i).c_str());
-        _oled->drawString(0, y + font_height(font) - 1, s.substr(i, slen).c_str());
+        _oled->drawString(0, y, text.substr(0, i).c_str());
+        const int16_t y2 = y + font_height(font) - 1;
+        if (y2 < _height) {
+            _oled->drawString(0, y2, text.substr(i, slen).c_str());
+        }
     }
 }
 
