@@ -185,7 +185,9 @@ void OLED::show_dro(const float* axes, bool isMpos, bool* limits) {
             if (row > 2) continue;
             const int16_t y    = kRowY[row];
             const int16_t x0   = left ? 0 : 64;
-            const int16_t valX = left ? 56 : 127;
+            // Values start immediately after "X:"/"A:" instead of being
+            // right-aligned, so the row has no large gap after the colon.
+            const int16_t valX = left ? 12 : 76;
 
             std::string axisLabel(Machine::Axes::axisName(axis));
             axisLabel += ":";
@@ -197,7 +199,7 @@ void OLED::show_dro(const float* axes, bool isMpos, bool* limits) {
             }
 
             snprintf(axisVal, sizeof(axisVal), "%.3f", axes[axis]);
-            _oled->setTextAlignment(TEXT_ALIGN_RIGHT);
+            _oled->setTextAlignment(TEXT_ALIGN_LEFT);
             _oled->drawString(valX, y, axisVal);
         }
         _oled->display();
