@@ -187,8 +187,10 @@ void OLED::show_dro(const float* axes, bool isMpos, bool* limits) {
             const int16_t x0   = left ? 0 : 64;
             const int16_t valX = left ? 56 : 127;
 
+            std::string axisLabel(Machine::Axes::axisName(axis));
+            axisLabel += ":";
             _oled->setTextAlignment(TEXT_ALIGN_LEFT);
-            _oled->drawString(x0, y, Machine::Axes::axisName(axis));
+            _oled->drawString(x0, y, axisLabel.c_str());
             if (left) {
                 // A/B are rotary axes without limit switches.
                 draw_checkbox(57, y + 3, 7, 7, limits[axis]);
