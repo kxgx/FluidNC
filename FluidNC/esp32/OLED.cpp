@@ -193,14 +193,21 @@ void OLED::show_dro(const float* axes, bool isMpos, bool* limits) {
             axisLabel += ":";
             _oled->setTextAlignment(TEXT_ALIGN_LEFT);
             _oled->drawString(x0, y, axisLabel.c_str());
-            if (left) {
-                // A/B are rotary axes without limit switches.
-                draw_checkbox(57, y + 3, 7, 7, limits[axis]);
-            }
 
             snprintf(axisVal, sizeof(axisVal), "%.3f", axes[axis]);
             _oled->setTextAlignment(TEXT_ALIGN_LEFT);
             _oled->drawString(valX, y, axisVal);
+            if (left) {
+                // Track the actual number width so a minus sign moves the
+                // limit box with the value instead of leaving a gap.
+                int16_t valueWidth = 0;
+                for (const char* p = axisVal; *p; ++p) {
+                    valueWidth += int16_t(char_width(*p, ArialMT_Plain_10));
+                }
+                int16_t boxX = valX + valueWidth + 2;
+                if (boxX + 7 > 63) boxX = 63 - 7;  // keep clear of A/B column
+                draw_checkbox(boxX, y + 3, 7, 7, limits[axis]);
+            }
         }
         _oled->display();
         return;
