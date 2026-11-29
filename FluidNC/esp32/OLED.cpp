@@ -138,7 +138,14 @@ void OLED::show_file() {
         return;
     }
     if (_width == 128) {
-        show(percentLayout128, std::to_string(pct) + '%');
+        const bool compact = _height == 64 && Axes::_numberAxis > 3;
+        if (compact) {
+            _oled->setFont(ArialMT_Plain_10);
+            _oled->setTextAlignment(TEXT_ALIGN_RIGHT);
+            _oled->drawString(127, 1, (std::to_string(pct) + "%").c_str());
+        } else {
+            show(percentLayout128, std::to_string(pct) + '%');
+        }
 
         _ticker += "-";
         if (_ticker.length() >= 12) {
@@ -281,7 +288,8 @@ void OLED::show_can_status() {
         }
         _oled->setFont(ArialMT_Plain_10);
         _oled->setTextAlignment(TEXT_ALIGN_RIGHT);
-        _oled->drawString(127, Axes::_numberAxis > 5 ? 1 : 50, msg);
+        // CAN shares the 16px yellow header with the state text.
+        _oled->drawString(127, 1, msg);
     } else {
         show(canLayout, msg);
     }
