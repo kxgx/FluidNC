@@ -1,5 +1,6 @@
 #include "OLED.h"
 #include "string_util.h"
+#include <WiFi.h>
 
 #include "Machine/MachineConfig.h"
 #include "Can/CanBus.h"
@@ -297,6 +298,45 @@ void OLED::show_can_status() {
 #endif
 }
 
+void OLED::show_wifi_mode() {
+    if (_width != 128 || _height != 64 || Axes::_numberAxis <= 3 || Axes::_numberAxis > 5) {
+        return;
+    }
+    if (_filename.length() != 0 || _state == "Alarm") {
+        return;
+    }
+
+    const char* mode = nullptr;
+    bool        connected = false;
+    switch (WiFi.getMode()) {
+        case WIFI_STA:
+            mode      = "STA";
+            connected = WiFi.status() == WL_CONNECTED;
+            break;
+        case WIFI_AP:
+            mode      = "AP";
+            connected = WiFi.softAPgetStationNum() > 0;
+            break;
+        case WIFI_AP_STA:
+            mode      = "AP+STA";
+            connected = WiFi.status() == WL_CONNECTED || WiFi.softAPgetStationNum() > 0;
+            break;
+        default:
+            return;
+    }
+
+    _oled->setFont(ArialMT_Plain_10);
+    _oled->setTextAlignment(TEXT_ALIGN_RIGHT);
+    _oled->drawString(115, 50, mode);
+    if (connected) {
+        _oled->drawLine(119, 54, 121, 56);
+        _oled->drawLine(121, 56, 126, 51);
+    } else {
+        _oled->drawLine(119, 51, 126, 58);
+        _oled->drawLine(126, 51, 119, 58);
+    }
+}
+
 void OLED::parse_numbers(std::string s, float* nums, uint8_t maxnums) {
     size_t pos     = 0;
     size_t nextpos = -1;
@@ -461,6 +501,7 @@ void OLED::parse_status_report() {
     show_dro(axes, isMpos, limits);
     show_radio_info();
     show_can_status();
+    show_wifi_mode();
     _oled->display();
 }
 
