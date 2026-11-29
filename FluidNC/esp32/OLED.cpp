@@ -103,7 +103,7 @@ void OLED::show_state() {
     if (_width == 128 && _height == 64 && Axes::_numberAxis > 3) {
         _oled->setFont(ArialMT_Plain_10);
         _oled->setTextAlignment(TEXT_ALIGN_LEFT);
-        _oled->drawString(0, 0, _state.c_str());
+        _oled->drawString(0, 1, _state.c_str());
         return;
     }
     show(stateLayout, _state);
@@ -174,11 +174,37 @@ void OLED::show_dro(const float* axes, bool isMpos, bool* limits) {
     }
 
     _oled->setFont(ArialMT_Plain_10);
+    if (compact) {
+        // Standard 128x64 yellow/blue panel: 16px yellow header, 48px blue
+        // body.  Left column X/Y/Z with limit boxes; right column A/B (no
+        // limit switches).  CAN uses the free right cell.
+        constexpr int16_t kRowY[3] = { 18, 34, 50 };
+        for (axis_t axis = X_AXIS; axis < n_axis; axis++) {
+            const bool left = axis < 3;
+            const int  row  = left ? int(axis) : int(axis) - 3;
+            if (row > 2) continue;
+            const int16_t y    = kRowY[row];
+            const int16_t x0   = left ? 0 : 64;
+            const int16_t valX = left ? 56 : 127;
+
+            _oled->setTextAlignment(TEXT_ALIGN_LEFT);
+            _oled->drawString(x0, y, Machine::Axes::axisName(axis));
+            if (left) {
+                // A/B are rotary axes without limit switches.
+                draw_checkbox(57, y + 3, 7, 7, limits[axis]);
+            }
+
+            snprintf(axisVal, sizeof(axisVal), "%.3f", axes[axis]);
+            _oled->setTextAlignment(TEXT_ALIGN_RIGHT);
+            _oled->drawString(valX, y, axisVal);
+        }
+        _oled->display();
+        return;
+    }
+
     uint8_t oled_y_pos;
-    // The compact layout has room for five 10px rows (X/Y/Z/A/B).  Do not
-    // draw a sixth axis at y=60, which would be clipped off a 64px panel.
-    for (axis_t axis = X_AXIS; axis < n_axis && (!compact || axis < 5); axis++) {
-        oled_y_pos = compact ? 10 + (axis * 10) : ((_height == 64) ? 24 : 17) + (axis * 10);
+    for (axis_t axis = X_AXIS; axis < n_axis; axis++) {
+        oled_y_pos = ((_height == 64) ? 24 : 17) + (axis * 10);
 
         std::string axis_msg(Machine::Axes::axisName(axis));
         if (_width == 128) {
@@ -193,10 +219,7 @@ void OLED::show_dro(const float* axes, bool isMpos, bool* limits) {
 
         _oled->setTextAlignment(TEXT_ALIGN_RIGHT);
         snprintf(axisVal, 20 - 1, "%.3f", axes[axis]);
-        _oled->drawString(compact ? _width - 18 : ((_width == 128) ? 60 : 63), oled_y_pos, axisVal);
-        if (compact) {
-            draw_checkbox(_width - 8, oled_y_pos + 1, 6, 6, limits[axis]);
-        }
+        _oled->drawString((_width == 128) ? 60 : 63, oled_y_pos, axisVal);
     }
     _oled->display();
 }
@@ -242,9 +265,12 @@ void OLED::show_can_status() {
         strncat(msg, " !", sizeof(msg) - strlen(msg) - 1);
     }
     if (_height == 64 && Axes::_numberAxis > 3) {
+        if (_state == "Alarm") {
+            return;
+        }
         _oled->setFont(ArialMT_Plain_10);
         _oled->setTextAlignment(TEXT_ALIGN_RIGHT);
-        _oled->drawString(_width, 0, msg);
+        _oled->drawString(127, Axes::_numberAxis > 5 ? 1 : 50, msg);
     } else {
         show(canLayout, msg);
     }
