@@ -101,12 +101,10 @@ void OLED::show_state() {
     // 128x64 with five axes needs the top line for status; Arial16 state text
     // plus five 10px rows would not fit (A/B would fall off the screen).
     if (_width == 128 && _height == 64 && Axes::_numberAxis > 3) {
-        // Arial16 ink starts three rows below its box top.  y=-2 lifts the
-        // 19px box so the 12px visible glyph still fits inside the 16px
-        // yellow band (descenders stay at or above y=15).
-        _oled->setFont(ArialMT_Plain_16);
+        // Keep the state the same Arial10 size as the CAN text.
+        _oled->setFont(ArialMT_Plain_10);
         _oled->setTextAlignment(TEXT_ALIGN_LEFT);
-        _oled->drawString(0, -2, _state.c_str());
+        _oled->drawString(0, 1, _state.c_str());
         return;
     }
     show(stateLayout, _state);
