@@ -16,10 +16,14 @@
 #include "Machine/Axes.h"
 #include "Machine/Homing.h"
 #include "ProcessSettings.h"
+#include "Planner.h"
+#include "MotionControl.h"
 
 #include <ctype.h>
 #include <cstdio>
 #include <cstring>
+#include <cmath>
+#include <cstdlib>
 
 namespace Machine {
     namespace {
@@ -84,6 +88,74 @@ namespace Machine {
         }
         return true;
     }
+
+    // Marlin G4: P is milliseconds, S is seconds and overrides P.
+    // FluidNC's native G4 treats P as seconds, so this parser must never let
+    // an unparsed line fall through to the native path.  codeLen covers both
+    // G4 and G04 spellings.
+    static bool parseMarlinDwell(const char* params, int codeLen, int32_t& milliseconds) {
+        const char* p = params + codeLen;
+        bool hasP = false;
+        bool hasS = false;
+        double pValue = 0.0;
+        double sValue = 0.0;
+        while (*p) {
+            char code = char(toupper(uint8_t(*p++)));
+            if (code != 'P' && code != 'S') {
+                return false;
+            }
+            if (*p == '+') {
+                ++p;
+            } else if (*p == '-') {
+                return false;
+            }
+            char* end = nullptr;
+            double value = strtod(p, &end);
+            if (end == p || !std::isfinite(value) || value < 0.0) {
+                return false;
+            }
+            p = end;
+            if (code == 'P') {
+                pValue = value;
+                hasP   = true;
+            } else {
+                sValue = value;
+                hasS   = true;
+            }
+        }
+        // Marlin's S form overrides P when both are present.
+        double durationMs = hasS ? sValue * 1000.0 : (hasP ? pValue : 0.0);
+        if (!std::isfinite(durationMs) || durationMs < 0.0 || durationMs >= double(INT32_MAX)) {
+            return false;
+        }
+        milliseconds = int32_t(durationMs + 0.5);
+        return true;
+    }
+
+    // Find a Marlin dwell regardless of an optional line number.  Returns the
+    // G-code pointer and the length of G4/G04, or nullptr for G4.1/other codes.
+    static const char* findMarlinDwell(const char* line, int& codeLen) {
+        const char* p = line;
+        if (*p == 'N') {
+            ++p;
+            while (isdigit(uint8_t(*p))) {
+                ++p;
+            }
+        }
+        if (p[0] != 'G' || p[1] == '\0') {
+            return nullptr;
+        }
+        if (p[1] == '4' && (p[2] == '\0' || isalpha(uint8_t(p[2])))) {
+            codeLen = 2;
+            return p;
+        }
+        if (p[1] == '0' && p[2] == '4' && (p[3] == '\0' || isalpha(uint8_t(p[3])))) {
+            codeLen = 3;
+            return p;
+        }
+        return nullptr;
+    }
+
 
     void LumenCompat::init() {
         if (_initialized || !_configured) {
@@ -190,6 +262,17 @@ namespace Machine {
             return Error::Ok;
         }
 
+        int         g4CodeLen = 0;
+        const char* g4Line    = findMarlinDwell(line, g4CodeLen);
+        if (g4Line) {
+            int32_t milliseconds = 0;
+            handled = true;
+            if (!parseMarlinDwell(g4Line, g4CodeLen, milliseconds)) {
+                return Error::InvalidValue;
+            }
+            mc_dwell(milliseconds);
+            return Error::Ok;
+        }
         if (startsWithCode(line, "G28") && line[3] != '.') {
         // Marlin/OpenPnP G28 homes; FluidNC G28 moves to the stored G28
         // position.  The Lumen compatibility layer restores the Marlin
