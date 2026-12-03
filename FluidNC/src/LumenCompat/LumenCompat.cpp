@@ -697,7 +697,7 @@ namespace Machine {
     }
 
     Error LumenCompat::zAfterHomingMove(Channel& channel) {
-        if (sys.abort() || state_is(State::Alarm) || state_is(State::Critical)) {
+        if (sys.abort() || state_is(State::Critical)) {
             return Error::SystemGcLock;
         }
         char line[64];
@@ -707,7 +707,7 @@ namespace Machine {
             return err;
         }
         protocol_buffer_synchronize();
-        if (sys.abort()) {
+        if (sys.abort() || state_is(State::Alarm) || state_is(State::Critical)) {
             return Error::SystemGcLock;
         }
         return Error::Ok;

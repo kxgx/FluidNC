@@ -63,7 +63,7 @@ namespace Machine {
         float    _seekRate          = 200.0f;  // this first approach speed
         uint32_t _settle_ms         = 250;     // ms settling time for homing switches after motion
         float    _seek_scaler       = 1.1f;    // multiplied by max travel for max homing distance on first touch
-        float    _feed_scaler       = 1.1f;    // multiplier to pulloff for moving to switch after pulloff
+        float    _feed_scaler       = 1.1f;    // legacy; SlowApproach searches max_travel
 
         // Configuration system helpers:
         void validate() override { Assert(_cycle >= set_mpos_only, "Homing cycle must be defined"); }
@@ -139,11 +139,9 @@ namespace Machine {
             // @config feed_scaler
             // @default 1.1
             // @tuning typical
-            // Multiplied by the motor's own pulloff_mm to get the max distance the axis
-            // will travel back toward the switch, after the first pull-off, before the
-            // precise second touch fails. A switch with a lot of positional variability (or
-            // sensorless homing) may need a larger value to reliably trigger the second
-            // touch.
+            // Legacy compatibility value. SlowApproach now searches the axis
+            // max_travel_mm regardless, so this value is no longer used to limit
+            // the second-touch distance.
             handler.item("feed_scaler", _feed_scaler, 1.0, 100.0);
         }
 

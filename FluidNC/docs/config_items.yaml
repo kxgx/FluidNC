@@ -1160,7 +1160,7 @@ axes.<letter>.homing:
     default: '1.1'
     tuning: typical
     description: |
-      Multiplied by the motor's own pulloff_mm to get the max distance the axis will travel back toward the switch, after the first pull-off, before the precise second touch fails. A switch with a lot of positional variability (or sensorless homing) may need a larger value to reliably trigger the second touch.
+      Legacy compatibility value. SlowApproach now searches max_travel_mm regardless, so this value no longer limits the second-touch distance.
 
 # Fields shared by every driver type, siblings of the driver-type block below.
 axes.<letter>.motorN:

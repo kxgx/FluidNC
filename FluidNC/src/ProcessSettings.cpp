@@ -551,6 +551,9 @@ static Error home(AxisMask axisMask, Channel& out) {
     if (Machine::Homing::unhomed_axes() & requested) {
         return Error::SystemGcLock;
     }
+    if (!requested && state_is(State::Alarm)) {
+        return Error::SystemGcLock;
+    }
     return Error::Ok;
 }
 Error home_axes(AxisMask axisMask, Channel& out) {

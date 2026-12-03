@@ -269,7 +269,15 @@ namespace Machine {
 
     void Homing::fail(ExecAlarm alarm) {
         _phase = Phase::None;  // The cycle is over; a stale approach phase must not outlive it
-        Stepper::reset();      // Stop moving
+        // A failed cycle must leave its axes unhomed even when start.must_home is
+        // false and the initial unhomed mask is empty.  home() uses this mask to
+        // reject a G28 that ended in Alarm instead of returning Ok.
+        for (axis_t axis = X_AXIS; axis < Axes::_numberAxis; ++axis) {
+            if (bitnum_is_true(_cycleAxes, axis)) {
+                set_axis_unhomed(axis);
+            }
+        }
+        Stepper::reset();  // Stop moving
         send_alarm(alarm);
         Axes::set_homing_mode(_cycleAxes, false);  // tell motors homing is done...failed
         config->_kinematics->rearmLimits(_cycleAxes, _cycleMotors);
@@ -363,6 +371,16 @@ namespace Machine {
         }
 
         if (!config->_kinematics->canHome(axisMask)) {
+            for (axis_t axis = X_AXIS; axis < Axes::_numberAxis; ++axis) {
+                if (axisMask == AllCycles) {
+                    auto homing = Axes::_axis[axis] ? Axes::_axis[axis]->_homing : nullptr;
+                    if (homing && homing->_cycle >= 1) {
+                        set_axis_unhomed(axis);
+                    }
+                } else if (bitnum_is_true(axisMask, axis)) {
+                    set_axis_unhomed(axis);
+                }
+            }
             set_state(State::Alarm);
             return;
         }
@@ -405,6 +423,9 @@ namespace Machine {
 
         if (_remainingCycles.empty()) {
             log_error("No homing cycles defined");
+            for (axis_t axis = X_AXIS; axis < Axes::_numberAxis; ++axis) {
+                set_axis_unhomed(axis);
+            }
             set_state(State::Alarm);
             return;
         }

@@ -390,8 +390,14 @@ namespace Kinematics {
                     axis_rate = homing->_seekRate;
                     travel    = axisConfig->_maxTravel;
                     break;
-                case Machine::Homing::Phase::PrePulloff:
                 case Machine::Homing::Phase::SlowApproach:
+                    // The second approach starts near the switch after pulloff.
+                    // Pulloff can overshoot or lose steps at high speed/accel, so
+                    // search the full travel instead of only pulloff*scaler.
+                    axis_rate = homing->_feedRate;
+                    travel    = axisConfig->_maxTravel;
+                    break;
+                case Machine::Homing::Phase::PrePulloff:
                 case Machine::Homing::Phase::Pulloff0:
                 case Machine::Homing::Phase::Pulloff1:
                     axis_rate = homing->_feedRate;
@@ -479,14 +485,48 @@ namespace Kinematics {
                 auto paxis  = axes->_axis[axis];
                 auto homing = paxis->_homing;
                 if (homing) {
-                    auto scaler = approach ? (seeking ? homing->_seek_scaler : homing->_feed_scaler) : 1.0;
+                    // SlowApproach searches max_travel; feed_scaler is legacy and
+                    // cannot extend it beyond the fast-approach distance.
+                    auto scaler = approach ? (seeking ? homing->_seek_scaler : (phase == Machine::Homing::Phase::SlowApproach ? 1.0f : homing->_feed_scaler)) : 1.0;
                     distance[axis] *= scaler;
+                    if (phase == Machine::Homing::Phase::SlowApproach) {
+                        // The fast approach already searches max_travel; cap the
+                        // second approach at the same distance so a missing switch
+                        // cannot command an unbounded feed_scaler multiple.
+                        const float limit = paxis->_maxTravel;
+                        if (distance[axis] > limit) {
+                            distance[axis] = limit;
+                        } else if (distance[axis] < -limit) {
+                            distance[axis] = -limit;
+                        }
+                    }
                     target[axis] += distance[axis];
                 }
             }
         }
 
         rate = sqrtf(ratesq);  // Magnitude of homing rate vector
+        if (phase == Machine::Homing::Phase::SlowApproach) {
+            // With per-axis max_travel distances, the aggregate vector rate can
+            // exceed the configured feed on axes with larger travel.  Cap the
+            // vector rate so every axis stays at or below its feed rate.
+            float distanceMag = 0;
+            for (axis_t axis = X_AXIS; axis < n_axis; axis++) {
+                if (bitnum_is_true(activeAxes, axis)) {
+                    distanceMag += distance[axis] * distance[axis];
+                }
+            }
+            distanceMag = sqrtf(distanceMag);
+            if (distanceMag > 0) {
+                float cappedRate = rate;
+                for (axis_t axis = X_AXIS; axis < n_axis; axis++) {
+                    if (bitnum_is_true(activeAxes, axis) && distance[axis] != 0) {
+                        cappedRate = std::min(cappedRate, rates[axis] * distanceMag / std::abs(distance[axis]));
+                    }
+                }
+                rate = cappedRate;
+            }
+        }
         log_debug("Planned move to " << target[0] << "," << target[1] << "," << target[2] << " @ " << rate);
     }
 
