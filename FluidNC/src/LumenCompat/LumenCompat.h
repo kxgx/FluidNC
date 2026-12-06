@@ -13,6 +13,7 @@
 #include <cstdint>
 
 class Channel;
+class Uart;
 
 namespace Machine {
     // Compatibility layer for the G-code subset used by the LumenPnP OpenPnP
@@ -46,7 +47,21 @@ namespace Machine {
         // The stock LumenPnP OpenPnP profile assumes Z=31.5 at home.
         float _zAfterHoming = 31.5f;
 
+        // Optional Photon feeder-bus compatibility.  Disabled by default: a
+        // value of -1 means M485 is left to FluidNC's normal parser and no
+        // UART or direction pin is claimed.
+        int32_t  _rs485Uart      = -1;
+        Pin      _rs485RePin;
+        int32_t  _rs485TimeoutMs = 100;
+
     private:
+        Error rs485Command(const char* line, Channel& channel);
+        bool  rs485ReadPacket(uint8_t* packet, size_t& length);
+        bool  rs485Ready();
+
+        Uart* _rs485       = nullptr;
+        bool  _rs485Ready  = false;
+
         Error ledCommand(const char* line, int codeLen, Channel& channel);
         Error pumpCommand(const char* line, int codeLen, bool on);
         Error positionCommand(Channel& channel);

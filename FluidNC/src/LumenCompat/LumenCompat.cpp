@@ -7,6 +7,7 @@
 #include "GCode.h"  // MaxUserDigitalPin
 #include "Protocol.h"
 #include "System.h"
+#include "Uart.h"
 #include "Machine/Axes.h"
 #if MAX_N_I2C
 #    include "Machine/I2CBus.h"
@@ -35,9 +36,102 @@ namespace Machine {
         constexpr int kM260Len = 4;
         constexpr int kM261Len = 4;
         constexpr int kM400Len = 4;
+        constexpr int kM485Len = 4;
+
+        // Photon packet: <to> <from> <packet id> <payload length> <crc> <payload...>
+        constexpr size_t kPhotonHeader    = 5;
+        constexpr size_t kPhotonMaxPacket = 96;
+        constexpr size_t kPhotonMaxPayload = 64;
 
         bool isCodeBoundary(char c) {
             return c == '\0' || isalpha(uint8_t(c));
+        }
+
+        int photonHexDigit(char c) {
+            if (c >= '0' && c <= '9') {
+                return c - '0';
+            }
+            if (c >= 'A' && c <= 'F') {
+                return c - 'A' + 10;
+            }
+            if (c >= 'a' && c <= 'f') {
+                return c - 'a' + 10;
+            }
+            return -1;
+        }
+
+        // CRC8 used by the Photon protocol.  The CRC byte lives at offset 4,
+        // so it is excluded when calculating the checksum.
+        uint8_t photonCrc(const uint8_t* data, size_t length) {
+            uint16_t crc = 0;
+            for (size_t i = 0; i < length; ++i) {
+                if (i == 4) {
+                    continue;
+                }
+                crc ^= uint16_t(data[i]) << 8;
+                for (int bit = 0; bit < 8; ++bit) {
+                    if (crc & 0x8000) {
+                        crc ^= uint16_t(0x1070 << 3);
+                    }
+                    crc <<= 1;
+                }
+            }
+            return uint8_t(crc >> 8);
+        }
+
+        const char* photonM485Start(const char* line) {
+            const char* p = line;
+            if (*p == 'N') {
+                ++p;
+                while (isdigit(uint8_t(*p))) {
+                    ++p;
+                }
+            }
+            return strncmp(p, "M485", kM485Len) == 0 ? p : nullptr;
+        }
+
+        // M485's argument is an already-built Photon packet in hexadecimal,
+        // including its CRC.  FluidNC collapses whitespace before this layer
+        // runs, but accept optional spaces as well.
+        bool parseM485Packet(const char* line, uint8_t* packet, size_t& length) {
+            const char* p = photonM485Start(line);
+            if (!p) {
+                return false;
+            }
+            p += kM485Len;
+            while (isspace(uint8_t(*p))) {
+                ++p;
+            }
+
+            size_t n = 0;
+            while (*p && *p != ';' && !isspace(uint8_t(*p))) {
+                const int hi = photonHexDigit(p[0]);
+                const int lo = p[1] ? photonHexDigit(p[1]) : -1;
+                if (hi < 0 || lo < 0) {
+                    return false;
+                }
+                if (n >= kPhotonMaxPacket) {
+                    return false;
+                }
+                packet[n++] = uint8_t((hi << 4) | lo);
+                p += 2;
+            }
+
+            if (n < kPhotonHeader + 1) {
+                return false;
+            }
+            const size_t payloadLength = packet[3];
+            if (payloadLength == 0 || payloadLength > kPhotonMaxPayload) {
+                return false;
+            }
+            if (n != kPhotonHeader + payloadLength) {
+                return false;
+            }
+            if (photonCrc(packet, n) != packet[4]) {
+                return false;
+            }
+            length = n;
+            return true;
         }
 
         // Marlin's Lumen firmware warns for the eight reserved 7-bit I2C addresses
@@ -163,6 +257,55 @@ namespace Machine {
         }
         _initialized = true;
 
+        // Optional Photon feeder bus.  Keep this path completely inactive for
+        // existing configurations: _rs485Uart defaults to -1 and no pin or
+        // UART is touched unless the user explicitly enables it.
+        if (_rs485Uart >= 0) {
+            bool ready = config && _rs485Uart >= 1 && _rs485Uart < int(MAX_N_UARTS) && config->_uarts[_rs485Uart];
+            if (!ready) {
+                log_error("LumenCompat: rs485_uart " << _rs485Uart << " is unavailable");
+            } else {
+                _rs485 = config->_uarts[_rs485Uart];
+                if (!_rs485->configured()) {
+                    log_error("LumenCompat: rs485_uart " << _rs485Uart << " is not configured");
+                    ready = false;
+                } else if (!_rs485->_rts_pin.defined()) {
+                    log_error("LumenCompat: rs485_uart " << _rs485Uart << " has no rts_pin for DE");
+                    ready = false;
+                } else if (_rs485->setHalfDuplex()) {
+                    // FluidNC's setHalfDuplex() returns true on error.
+                    log_error("LumenCompat: rs485_uart " << _rs485Uart << " setHalfDuplex failed");
+                    ready = false;
+                }
+            }
+
+            // Initialize /RE independently of the UART result so it cannot
+            // float and hold the bus in an indeterminate direction.  MAX3078E
+            // /RE is active low, so low enables the receiver.
+            if (_rs485RePin.defined()) {
+                if (_rs485RePin.getAttr().has(Pin::Attr::ActiveLow)) {
+                    log_error("LumenCompat: rs485_re_pin must not use :low; polarity is handled in code");
+                    ready = false;
+                } else if (!_rs485RePin.capabilities().has(Pin::Capabilities::Output)) {
+                    log_error("LumenCompat: rs485_re_pin " << _rs485RePin.name() << " is not an output");
+                    ready = false;
+                } else {
+                    _rs485RePin.setAttr(Pin::Attr::Output);
+                    _rs485RePin.write(false);
+                }
+            } else {
+                log_info("LumenCompat: no rs485_re_pin; /RE must be tied low or driven externally");
+            }
+
+            if (ready) {
+                _rs485Ready = true;
+                log_info("LumenCompat: Photon feeder bus on uart" << _rs485Uart << " at " << _rs485->_baud << " baud");
+            } else {
+                _rs485      = nullptr;
+                _rs485Ready = false;
+            }
+        }
+
         if (_topPin.defined()) {
             if (_top.begin(_topPin, _count)) {
                 log_info("LumenCompat: top WS2812 strip on " << _topPin.name() << ", " << int(_count) << " pixels");
@@ -262,6 +405,14 @@ namespace Machine {
             return Error::Ok;
         }
 
+        // Photon feeder compatibility is opt-in.  When disabled this line is
+        // deliberately left unhandled so FluidNC retains its normal M485
+        // behavior.
+        if (_rs485Uart >= 0 && photonM485Start(line)) {
+            handled = true;
+            return rs485Command(line, channel);
+        }
+
         int         g4CodeLen = 0;
         const char* g4Line    = findMarlinDwell(line, g4CodeLen);
         if (g4Line) {
@@ -315,6 +466,145 @@ namespace Machine {
             handled = true;
             return i2cRequestCommand(line, kM261Len, channel);
         }
+        return Error::Ok;
+    }
+
+    bool LumenCompat::rs485Ready() {
+        return _rs485Ready && _rs485 && _rs485->configured();
+    }
+
+    // Read one complete Photon response.  A response is addressed to the host
+    // (to address 0), has a one-byte payload length at offset 3 and a CRC at
+    // offset 4.  Discard non-Photon bytes until a valid packet or timeout is
+    // found; this also tolerates a late/echoed byte on the shared bus.
+    bool LumenCompat::rs485ReadPacket(uint8_t* packet, size_t& length) {
+        if (!_rs485) {
+            return false;
+        }
+        const uint32_t start   = millis();
+        const uint32_t timeout = _rs485TimeoutMs;
+
+        auto readByte = [&](uint8_t& value) -> bool {
+            while (uint32_t(millis() - start) < timeout) {
+                const int c = _rs485->read();
+                if (c >= 0) {
+                    value = uint8_t(c);
+                    return true;
+                }
+                delay(1);
+            }
+            return false;
+        };
+
+        while (uint32_t(millis() - start) < timeout) {
+            uint8_t header[kPhotonHeader];
+            if (!readByte(header[0])) {
+                break;
+            }
+            if (header[0] != 0) {
+                continue;  // responses are addressed to the host
+            }
+
+            bool gotHeader = true;
+            for (size_t i = 1; i < kPhotonHeader; ++i) {
+                if (!readByte(header[i])) {
+                    gotHeader = false;
+                    break;
+                }
+            }
+            if (!gotHeader) {
+                continue;
+            }
+
+            const size_t payloadLength = header[3];
+            if (payloadLength == 0 || payloadLength > kPhotonMaxPayload) {
+                continue;
+            }
+            const size_t total = kPhotonHeader + payloadLength;
+            if (total > kPhotonMaxPacket) {
+                continue;
+            }
+
+            memcpy(packet, header, kPhotonHeader);
+            bool gotPayload = true;
+            for (size_t i = kPhotonHeader; i < total; ++i) {
+                if (!readByte(packet[i])) {
+                    gotPayload = false;
+                    break;
+                }
+            }
+            if (!gotPayload) {
+                continue;
+            }
+            if (photonCrc(packet, total) == packet[4]) {
+                length = total;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    Error LumenCompat::rs485Command(const char* line, Channel& channel) {
+        uint8_t request[kPhotonMaxPacket];
+        size_t  requestLength = 0;
+        if (!parseM485Packet(line, request, requestLength)) {
+            // OpenPnP only parses the rs485-reply line.  Keep a malformed
+            // command from turning into a G-code alarm/ack deadlock.
+            log_info("M485: malformed Photon packet");
+            channel.println("rs485-reply: TIMEOUT");
+            return Error::Ok;
+        }
+        if (!rs485Ready()) {
+            channel.println("rs485-reply: TIMEOUT");
+            return Error::Ok;
+        }
+
+        // MAX3078E /RE is active low.  Hold it high while driving DI so the
+        // local receiver cannot feed our own frame back into the UART.
+        if (_rs485RePin.defined()) {
+            _rs485RePin.write(true);
+        }
+        _rs485->flushRx();
+
+        const size_t written = _rs485->write(request, requestLength);
+        bool         txOk    = written == requestLength;
+        if (txOk) {
+            uint32_t txTimeoutMs = 20;
+            if (_rs485->_baud) {
+                txTimeoutMs = uint32_t((requestLength * 10ULL * 1000ULL) / _rs485->_baud) + 10;
+                if (txTimeoutMs < 20) {
+                    txTimeoutMs = 20;
+                } else if (txTimeoutMs > 200) {
+                    txTimeoutMs = 200;
+                }
+            }
+            txOk = _rs485->flushTxTimed(pdMS_TO_TICKS(txTimeoutMs));
+        }
+        // Do not add a fixed delay here: a fast feeder response must not have
+        // its first byte swallowed by the receive-enable transition.
+        if (_rs485RePin.defined()) {
+            _rs485RePin.write(false);
+        }
+
+        if (!txOk) {
+            channel.println("rs485-reply: TIMEOUT");
+            return Error::Ok;
+        }
+
+        uint8_t response[kPhotonMaxPacket];
+        size_t  responseLength = 0;
+        if (!rs485ReadPacket(response, responseLength)) {
+            channel.println("rs485-reply: TIMEOUT");
+            return Error::Ok;
+        }
+
+        static const char hex[] = "0123456789ABCDEF";
+        channel.print("rs485-reply: ");
+        for (size_t i = 0; i < responseLength; ++i) {
+            channel.print(hex[response[i] >> 4]);
+            channel.print(hex[response[i] & 0x0F]);
+        }
+        channel.println();
         return Error::Ok;
     }
 
@@ -754,5 +1044,28 @@ namespace Machine {
         // I2C bus used by M260/M261 commands.
         handler.item("i2c_bus", _i2cBus, 0, 1);
 #endif
+
+        // @config rs485_uart
+        // @default -1
+        // @default_note disabled
+        // @tuning per-machine
+        // UART number for the optional Photon feeder bus.  -1 leaves M485
+        // entirely to FluidNC's normal parser.  Use a literal upper bound so
+        // the config-doc generator can express it; init() validates the value
+        // against MAX_N_UARTS at runtime.
+        handler.item("rs485_uart", _rs485Uart, -1, 3);
+
+        // @config rs485_re_pin
+        // @default NO_PIN
+        // @tuning per-machine
+        // Optional MAX3078E /RE output.  Active low: low enables the receiver.
+        // Do not spell this pin with :low; the driver handles the polarity.
+        handler.item("rs485_re_pin", _rs485RePin);
+
+        // @config rs485_timeout_ms
+        // @default 100
+        // @tuning per-machine
+        // Maximum time to wait for a Photon response.
+        handler.item("rs485_timeout_ms", _rs485TimeoutMs, 10, 2000);
     }
 }
