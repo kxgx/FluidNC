@@ -611,6 +611,32 @@ lumen:
     description: |
       I2C bus used by M260/M261 commands.
 
+  rs485_uart:
+    type: integer
+    min: -1
+    max: 3
+    default: '-1'
+    default_note: 'disabled'
+    tuning: per-machine
+    description: |
+      UART number for the optional Photon feeder bus.  -1 leaves M485 entirely to FluidNC's normal parser.  Use a literal upper bound so the config-doc generator can express it; init() validates the value against MAX_N_UARTS at runtime.
+
+  rs485_re_pin:
+    type: pin
+    default: 'NO_PIN'
+    tuning: per-machine
+    description: |
+      Optional MAX3078E /RE output.  Active low: low enables the receiver. Do not spell this pin with :low; the driver handles the polarity.
+
+  rs485_timeout_ms:
+    type: integer
+    min: 10
+    max: 2000
+    default: '100'
+    tuning: per-machine
+    description: |
+      Maximum time to wait for a Photon response.
+
 uartN:
   txd_pin:
     type: pin
@@ -1160,7 +1186,7 @@ axes.<letter>.homing:
     default: '1.1'
     tuning: typical
     description: |
-      Legacy compatibility value. SlowApproach now searches max_travel_mm regardless, so this value no longer limits the second-touch distance.
+      Legacy compatibility value. SlowApproach now searches the axis max_travel_mm regardless, so this value is no longer used to limit the second-touch distance.
 
 # Fields shared by every driver type, siblings of the driver-type block below.
 axes.<letter>.motorN:

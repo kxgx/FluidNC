@@ -615,6 +615,29 @@
    "default": "0",
    "tuning": "per-machine",
    "description": "I2C bus used by M260/M261 commands.\n"
+  },
+  "rs485_uart": {
+   "type": "integer",
+   "min": -1,
+   "max": 3,
+   "default": "-1",
+   "default_note": "disabled",
+   "tuning": "per-machine",
+   "description": "UART number for the optional Photon feeder bus.  -1 leaves M485 entirely to FluidNC's normal parser.  Use a literal upper bound so the config-doc generator can express it; init() validates the value against MAX_N_UARTS at runtime.\n"
+  },
+  "rs485_re_pin": {
+   "type": "pin",
+   "default": "NO_PIN",
+   "tuning": "per-machine",
+   "description": "Optional MAX3078E /RE output.  Active low: low enables the receiver. Do not spell this pin with :low; the driver handles the polarity.\n"
+  },
+  "rs485_timeout_ms": {
+   "type": "integer",
+   "min": 10,
+   "max": 2000,
+   "default": "100",
+   "tuning": "per-machine",
+   "description": "Maximum time to wait for a Photon response.\n"
   }
  },
  "uartN": {
@@ -1113,7 +1136,7 @@
    "max": 100.0,
    "default": "1.1",
    "tuning": "typical",
-   "description": "Multiplied by the motor's own pulloff_mm to get the max distance the axis will travel back toward the switch, after the first pull-off, before the precise second touch fails. A switch with a lot of positional variability (or sensorless homing) may need a larger value to reliably trigger the second touch.\n"
+   "description": "Legacy compatibility value. SlowApproach now searches the axis max_travel_mm regardless, so this value is no longer used to limit the second-touch distance.\n"
   }
  },
  "axes.<letter>.motorN": {
